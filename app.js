@@ -2,25 +2,70 @@
 const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// ---------- sound (off until the visitor turns it on) ----------
-let audio = null, soundOn = false;
-function beep(notes, step = 0.08) {
+// ---------- sound: Mario-style chiptune background music, on by default ----------
+// Browsers only allow audio after a first click/tap/key, so the music starts on the visitor's first interaction.
+let audio = null, soundOn = true, videoPlaying = 0, musicTimer = null, nextTime = 0, step = 0;
+const musicVol = 0.05, EIGHTH = 0.2;
+const LEAD = [ // C major arpeggios over C - G - Am - F, 8 eighth notes per bar
+  523.25, 659.25, 783.99, 659.25, 1046.5, 783.99, 659.25, 783.99,
+  493.88, 587.33, 783.99, 587.33, 987.77, 783.99, 587.33, 783.99,
+  440.0, 523.25, 659.25, 523.25, 880.0, 659.25, 523.25, 659.25,
+  440.0, 523.25, 698.46, 523.25, 880.0, 698.46, 523.25, 659.25
+];
+const BASS = [130.81, 98.0, 110.0, 87.31];
+function tone(type, freq, t, dur, vol) {
+  const o = audio.createOscillator(), v = audio.createGain();
+  o.type = type; o.frequency.value = freq;
+  v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(v).connect(audio.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+function schedule() {
+  while (nextTime < audio.currentTime + 0.4) {
+    const i = step % LEAD.length;
+    tone('square', LEAD[i], nextTime, EIGHTH * 0.9, musicVol);
+    if (i % 4 === 0) tone('triangle', BASS[Math.floor(i / 8)], nextTime, EIGHTH * 3.6, musicVol * 2.2);
+    nextTime += EIGHTH; step++;
+  }
+}
+function musicShouldPlay() { return soundOn && !videoPlaying && audio && audio.state === 'running'; }
+function syncMusic() {
+  if (musicShouldPlay()) {
+    if (!musicTimer) { nextTime = audio.currentTime + 0.05; musicTimer = setInterval(schedule, 100); }
+  } else if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
+}
+function unlockAudio() {
+  audio = audio || new AudioContext();
+  audio.resume().then(syncMusic);
+}
+['pointerdown', 'keydown', 'touchend'].forEach(ev => addEventListener(ev, function first() {
   if (!soundOn) return;
+  unlockAudio();
+  ['pointerdown', 'keydown', 'touchend'].forEach(e2 => removeEventListener(e2, first));
+}, { passive: true }));
+// pause the music while a video plays, bring it back after
+function videoState(on) { videoPlaying = Math.max(0, videoPlaying + (on ? 1 : -1)); syncMusic(); }
+function beep(notes, stepLen = 0.08) {
+  if (!soundOn || !audio || audio.state !== 'running') return;
   notes.forEach((f, i) => {
-    const o = audio.createOscillator(), v = audio.createGain(), t = audio.currentTime + i * step;
+    const o = audio.createOscillator(), v = audio.createGain(), t = audio.currentTime + i * stepLen;
     o.type = 'square'; o.frequency.value = f;
-    v.gain.setValueAtTime(0.07, t); v.gain.exponentialRampToValueAtTime(0.001, t + step * 2);
-    o.connect(v).connect(audio.destination); o.start(t); o.stop(t + step * 2);
+    v.gain.setValueAtTime(0.07, t); v.gain.exponentialRampToValueAtTime(0.001, t + stepLen * 2);
+    o.connect(v).connect(audio.destination); o.start(t); o.stop(t + stepLen * 2);
   });
 }
-$('#sound').addEventListener('click', e => {
+const soundBtn = $('#sound');
+function paintSound() { soundBtn.textContent = soundOn ? 'MUSIC ON' : 'MUSIC OFF'; soundBtn.setAttribute('aria-pressed', soundOn); }
+soundBtn.addEventListener('click', () => {
   soundOn = !soundOn;
-  if (soundOn) { audio = audio || new AudioContext(); audio.resume(); }
-  e.currentTarget.textContent = soundOn ? 'SOUND ON' : 'SOUND OFF';
-  e.currentTarget.setAttribute('aria-pressed', soundOn);
+  if (soundOn) unlockAudio(); else syncMusic();
+  paintSound();
   beep([523, 784, 1047]);
 });
-
+paintSound();
+$$('video').forEach(v => { // the showreel clips
+  v.addEventListener('play', () => videoState(true));
+  ['pause', 'ended'].forEach(ev => v.addEventListener(ev, () => videoState(false)));
+});
 // ---------- coins ----------
 let coins = 0;
 function collect(x, y) {
@@ -112,8 +157,8 @@ $$('a[data-vid]').forEach(a => a.addEventListener('click', e => {
   frame.src = `https://drive.google.com/file/d/${a.dataset.vid}/preview`;
   frame.title = a.querySelector('h3').textContent;
   $('#vopen').href = a.href;
-  modal.showModal(); beep([523, 659, 784]);
+  modal.showModal(); videoState(true);
 }));
 $('#vclose').addEventListener('click', closeVideo);
 modal.addEventListener('click', e => { if (e.target === modal) closeVideo(); });
-modal.addEventListener('close', () => { frame.src = 'about:blank'; });
+modal.addEventListener('close', () => { frame.src = 'about:blank'; videoState(false); });
