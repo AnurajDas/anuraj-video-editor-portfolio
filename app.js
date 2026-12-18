@@ -5,29 +5,46 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // ---------- sound: Mario-style chiptune background music, on by default ----------
 // Browsers only allow audio after a first click/tap/key, so the music starts on the visitor's first interaction.
 let audio = null, soundOn = true, videoPlaying = 0, musicTimer = null, nextTime = 0, step = 0;
-const musicVol = 0.05, EIGHTH = 0.2;
-const LEAD = [ // C major arpeggios over C - G - Am - F, 8 eighth notes per bar
-  523.25, 659.25, 783.99, 659.25, 1046.5, 783.99, 659.25, 783.99,
-  493.88, 587.33, 783.99, 587.33, 987.77, 783.99, 587.33, 783.99,
-  440.0, 523.25, 659.25, 523.25, 880.0, 659.25, 523.25, 659.25,
-  440.0, 523.25, 698.46, 523.25, 880.0, 698.46, 523.25, 659.25
+const musicVol = 0.05, EIGHTH = 0.165;
+// original bouncy 8-bar loop (C - C - F - F - G - Am - G - C), 8 eighth-note steps per bar, 0 = rest
+const LEAD = [
+  523.25, 0, 659.25, 783.99, 0, 659.25, 783.99, 1046.5,
+  987.77, 783.99, 0, 659.25, 783.99, 0, 587.33, 0,
+  698.46, 0, 880.0, 1046.5, 0, 880.0, 698.46, 880.0,
+  783.99, 698.46, 0, 587.33, 698.46, 0, 523.25, 0,
+  587.33, 0, 783.99, 987.77, 0, 783.99, 987.77, 1174.66,
+  880.0, 659.25, 0, 523.25, 659.25, 0, 880.0, 0,
+  783.99, 0, 987.77, 783.99, 587.33, 0, 783.99, 987.77,
+  1046.5, 783.99, 659.25, 783.99, 1046.5, 0, 0, 0
 ];
-const BASS = [130.81, 98.0, 110.0, 87.31];
+const ROOTS = [130.81, 130.81, 174.61, 174.61, 196.0, 220.0, 196.0, 130.81];
+const BOUNCE = [1, 0, 2, 0, 1.5, 0, 2, 0]; // bass: root, octave, fifth, octave
+let noiseBuf = null;
 function tone(type, freq, t, dur, vol) {
   const o = audio.createOscillator(), v = audio.createGain();
   o.type = type; o.frequency.value = freq;
   v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(0.001, t + dur);
   o.connect(v).connect(audio.destination); o.start(t); o.stop(t + dur + 0.02);
 }
+function hat(t) {
+  if (!noiseBuf) {
+    noiseBuf = audio.createBuffer(1, audio.sampleRate * 0.05, audio.sampleRate);
+    const d = noiseBuf.getChannelData(0); for (let k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1;
+  }
+  const s = audio.createBufferSource(), v = audio.createGain(), f = audio.createBiquadFilter();
+  s.buffer = noiseBuf; f.type = 'highpass'; f.frequency.value = 7000;
+  v.gain.setValueAtTime(musicVol * 0.5, t); v.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+  s.connect(f).connect(v).connect(audio.destination); s.start(t);
+}
 function schedule() {
   while (nextTime < audio.currentTime + 0.4) {
-    const i = step % LEAD.length;
-    tone('square', LEAD[i], nextTime, EIGHTH * 0.9, musicVol);
-    if (i % 4 === 0) tone('triangle', BASS[Math.floor(i / 8)], nextTime, EIGHTH * 3.6, musicVol * 2.2);
+    const i = step % LEAD.length, bar = Math.floor(i / 8), pos = i % 8;
+    if (LEAD[i]) tone('square', LEAD[i], nextTime, EIGHTH * 0.85, musicVol);
+    if (BOUNCE[pos]) tone('triangle', ROOTS[bar] * BOUNCE[pos], nextTime, EIGHTH * 1.7, musicVol * 2.4);
+    if (pos % 2 === 1) hat(nextTime);
     nextTime += EIGHTH; step++;
   }
-}
-function musicShouldPlay() { return soundOn && !videoPlaying && audio && audio.state === 'running'; }
+}function musicShouldPlay() { return soundOn && !videoPlaying && audio && audio.state === 'running'; }
 function syncMusic() {
   if (musicShouldPlay()) {
     if (!musicTimer) { nextTime = audio.currentTime + 0.05; musicTimer = setInterval(schedule, 100); }
